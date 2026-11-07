@@ -32,6 +32,8 @@ public:
 
     void initDBus();
     void startVirtualMonitor(const QString &name, const QSize &resolution, qreal dpr);
+    /** Captures an output through zkde_screencast_unstable_v1, @returns false if the global is unavailable */
+    bool startOutputCapture();
 
     int  depth() override;
     int  height() override;

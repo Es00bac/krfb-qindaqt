@@ -12,6 +12,7 @@
 #include <optional>
 
 struct zkde_screencast_unstable_v1;
+struct wl_output;
 
 namespace KWayland
 {
@@ -61,6 +62,8 @@ public:
     Q_ENUM(CursorMode)
 
     ScreencastingStream *createVirtualMonitorStream(const QString &name, const QSize &resolution, qreal dpr, CursorMode mode);
+
+    ScreencastingStream *createOutputStream(wl_output *output, CursorMode mode);
 
     void setup(zkde_screencast_unstable_v1 *screencasting);
     void destroy();

@@ -41,7 +41,8 @@ void InvitationsRfbServer::init()
                 QHostInfo::localHostName()),
             QStringLiteral("_rfb._tcp"),
             KrfbConfig::port());
-    instance->setListeningAddress("0.0.0.0");
+    const QByteArray listenAddress = qgetenv("KRFB_LISTEN_ADDRESS");
+    instance->setListeningAddress(listenAddress.isEmpty() ? QByteArray("0.0.0.0") : listenAddress);
     instance->setListeningPort(KrfbConfig::port());
     instance->setPasswordRequired(true);
 

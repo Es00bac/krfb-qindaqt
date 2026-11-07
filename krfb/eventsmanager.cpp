@@ -53,6 +53,9 @@ QSharedPointer<EventHandler> EventsManager::eventHandler()
         QSharedPointer<EventHandler> eventHandler(it.value()->eventHandler());
         if (eventHandler) {
             eventHandler->setFrameBufferPlugin(RfbServerManager::instance()->framebuffer());
+            if (!eventHandler->isUsable()) {
+                continue;
+            }
             return eventHandler;
         }
     }

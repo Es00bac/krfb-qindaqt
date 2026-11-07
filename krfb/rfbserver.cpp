@@ -9,6 +9,7 @@
 #include "rfbserver.h"
 #include "rfbservermanager.h"
 #include "krfbdebug.h"
+#include <arpa/inet.h>
 #include <QSocketNotifier>
 #include <QApplication>
 #include <QClipboard>
@@ -100,6 +101,8 @@ bool RfbServer::start()
 
     if (listeningAddress() != "0.0.0.0") {
         strncpy(d->screen->thisHost, listeningAddress().constData(), 254);
+        // bind to that IPv4 address only
+        d->screen->listenInterface = inet_addr(listeningAddress().constData());
     }
 
     if (listeningPort() == 0) {
@@ -107,7 +110,7 @@ bool RfbServer::start()
     }
 
     d->screen->port = listeningPort();
-    d->screen->ipv6port = listeningPort();
+    d->screen->ipv6port = listeningAddress() != "0.0.0.0" ? 0 : listeningPort();
 
     // Disable/Enable password checking
     if (passwordRequired()) {

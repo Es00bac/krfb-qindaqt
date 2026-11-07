@@ -13,6 +13,8 @@
 
 // Qt
 #include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QSocketNotifier>
@@ -23,6 +25,7 @@
 #include <KSharedConfig>
 
 #include <KWayland/Client/connection_thread.h>
+#include <KWayland/Client/output.h>
 #include <KWayland/Client/registry.h>
 
 // pipewire
@@ -99,6 +102,9 @@ private:
 
     // screen geometry holder
     QSize videoSize;
+
+    // logical geometry of the output captured directly, invalid otherwise
+    QRect outputGeometry;
 
     // sanity indicator
     bool isValid = true;
@@ -364,8 +370,8 @@ void PWFrameBuffer::Private::handleFrame(const PipeWireFrame &frame)
 
 #if KPIPEWIRE60
     if (frame.image) {
-        memcpy(q->fb, frame.image->constBits(), frame.image->sizeInBytes());
         setVideoSize(frame.image->size());
+        memcpy(q->fb, frame.image->constBits(), frame.image->sizeInBytes());
     }
 #else
     if (frame.dataFrame) {
@@ -462,6 +468,94 @@ void PWFrameBuffer::startVirtualMonitor(const QString& name, const QSize& resolu
     registry->setup();
 }
 
+bool PWFrameBuffer::startOutputCapture()
+{
+    using namespace KWayland::Client;
+    auto connection = ConnectionThread::fromApplication(this);
+    if (!connection) {
+        return false;
+    }
+
+    auto registry = new Registry(this);
+    bool hasScreencast = false;
+    quint32 screencastName = 0;
+    quint32 screencastVersion = 0;
+    const auto announceConnection = connect(registry, &Registry::interfaceAnnounced, this, [&](const QByteArray &interfaceName, quint32 wlname, quint32 version) {
+        if (interfaceName == "zkde_screencast_unstable_v1") {
+            hasScreencast = true;
+            screencastName = wlname;
+            screencastVersion = version;
+        }
+    });
+
+    // wait for the initial list of globals
+    QEventLoop loop;
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    connect(registry, &Registry::interfacesAnnounced, &loop, &QEventLoop::quit);
+    registry->create(connection);
+    registry->setup();
+    loop.exec();
+    disconnect(announceConnection);
+    if (!hasScreencast) {
+        delete registry;
+        return false;
+    }
+
+    // bind all outputs and wait until their properties (name, mode, position) are known
+    QList<Output *> outputs;
+    int pending = 0;
+    for (const auto &announced : registry->interfaces(Registry::Interface::Output)) {
+        auto output = registry->createOutput(announced.name, announced.version, registry);
+        outputs.append(output);
+        ++pending;
+        connect(output, &Output::changed, &loop, [&pending, &loop, output] {
+            if (output->property("krfbReady").isNull()) {
+                output->setProperty("krfbReady", true);
+                if (--pending == 0) {
+                    loop.quit();
+                }
+            }
+        });
+    }
+    if (pending > 0) {
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+
+    const QString wanted = qEnvironmentVariable("KRFB_OUTPUT");
+    Output *chosen = nullptr;
+    for (auto output : std::as_const(outputs)) {
+        if (output->isValid() && (wanted.isEmpty() || output->name() == wanted)) {
+            chosen = output;
+            break;
+        }
+    }
+    if (!chosen) {
+        qCWarning(KRFB_FB_PIPEWIRE) << "No matching output for direct capture:" << wanted;
+        delete registry;
+        return false;
+    }
+
+    const int scale = qMax(1, chosen->scale());
+    const QSize pixelSize = chosen->pixelSize();
+    d->outputGeometry = QRect(chosen->globalPosition(), pixelSize / scale);
+    d->setVideoSize(pixelSize);
+    qCInfo(KRFB_FB_PIPEWIRE) << "Capturing output" << chosen->name() << pixelSize << "at" << d->outputGeometry;
+
+    auto screencasting = new Screencasting(registry, screencastName, screencastVersion, this);
+    auto stream = screencasting->createOutputStream(*chosen, Screencasting::Embedded);
+    connect(stream, &ScreencastingStream::created, this, [this] (quint32 nodeId) {
+        d->stream->createStream(nodeId, 0);
+    });
+    connect(stream, &ScreencastingStream::failed, this, [] (const QString &error) {
+        qCWarning(KRFB_FB_PIPEWIRE) << "Screencast stream failed:" << error;
+    });
+    connect(stream, &ScreencastingStream::closed, this, [] {
+        qCWarning(KRFB_FB_PIPEWIRE) << "Screencast stream closed";
+    });
+    return true;
+}
+
 int PWFrameBuffer::depth()
 {
     return 32;
@@ -512,6 +606,10 @@ QVariant PWFrameBuffer::customProperty(const QString &property) const
         return QVariant::fromValue<uint>(d->stream->nodeId());
     } if (property == QLatin1String("session_handle")) {
         return QVariant::fromValue<QDBusObjectPath>(d->sessionPath);
+    }
+
+    if (property == QLatin1String("output_geometry") && d->outputGeometry.isValid()) {
+        return d->outputGeometry;
     }
 
     return FrameBuffer::customProperty(property);

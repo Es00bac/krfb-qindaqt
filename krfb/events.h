@@ -26,6 +26,8 @@ public:
     ~EventHandler() override = default;
     virtual void handleKeyboard(bool down, rfbKeySym key) = 0;
     virtual void handlePointer(int buttonMask, int x, int y) = 0;
+    /** Checked once the framebuffer is set; an unusable handler is skipped for the next plugin. */
+    virtual bool isUsable() { return true; }
 
     void setFrameBufferPlugin(const QSharedPointer<FrameBuffer> &frameBuffer);
     QSharedPointer<FrameBuffer> frameBuffer();

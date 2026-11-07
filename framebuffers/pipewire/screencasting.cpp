@@ -106,6 +106,13 @@ ScreencastingStream * Screencasting::createVirtualMonitorStream(const QString& n
     return stream;
 }
 
+ScreencastingStream *Screencasting::createOutputStream(wl_output *output, Screencasting::CursorMode mode)
+{
+    auto stream = new ScreencastingStream(this);
+    stream->d->init(d->stream_output(output, mode));
+    return stream;
+}
+
 void Screencasting::setup(::zkde_screencast_unstable_v1 *screencasting)
 {
     d.reset(new ScreencastingPrivate(screencasting, this));
